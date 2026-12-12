@@ -171,13 +171,17 @@ export class MobileApi {
     } catch { return undefined; /* no readable token store — remain unauthenticated */ }
   }
 
-  /** Write refreshed tokens back to the store they were loaded from, so a restart
-   * does not begin with an expired access token (or a spent refresh token, if the
-   * IdP rotates it). Atomic: a temp file created 0600 in the same directory is
-   * renamed over the store. Other fields in the store (scope, token_type, …) are
-   * kept. Failures are logged, never thrown — the in-memory session still works. */
+  /** Write refreshed tokens back to the token store, so a restart does not begin
+   * with an expired access token (or a spent refresh token, if the IdP rotates it).
+   * Uses the store the tokens were loaded from, falling back to the configured
+   * store path (`ALZA_TOKEN_FILE`, default `~/.alza-mcp/tokens.json`) — a fresh
+   * `auth_exchange` that never loaded from disk must ALSO persist, otherwise the
+   * token lives only in process memory and dies on every restart.
+   * Atomic: a temp file created 0600 in the same directory is renamed over the
+   * store. Other fields in the store (scope, token_type, …) are kept. Failures
+   * are logged, never thrown — the in-memory session still works. */
   private persistTokens(expiresIn: number | undefined): Promise<void> {
-    const file = this.tokenFile;
+    const file = this.tokenFile ?? MobileApi.tokenStorePath();
     if (!file || !this.accessToken) return Promise.resolve();
     const update: StoredTokens = {
       access_token: this.accessToken,
@@ -198,6 +202,8 @@ export class MobileApi {
         await writeFile(tmp, JSON.stringify(next, null, 2) + "\n", { mode: 0o600, flag: "wx" });
         await chmod(tmp, 0o600);
         await rename(tmp, file);
+        // Remember the store so later refreshes keep writing to the same file.
+        this.tokenFile = file;
       } catch (err) {
         await rm(tmp, { force: true });
         throw err;
@@ -247,7 +253,7 @@ export class MobileApi {
   async discovery(): Promise<OidcDiscovery> {
     if (this.oidc) return this.oidc;
     const authority = process.env.ALZA_OAUTH_AUTHORITY ?? "https://identity.alza.cz";
-    const response = await this.oauthFetch(`${authority}/.well-known/openid-configuration`, { headers: { accept: "application/json", "user-agent": "Alza/2026.15.0 (Android)", "accept-language": this.acceptLanguage, "x-correlation-id": randomUUID(), "Balancer-Guid": this.visitorId } });
+    const response = await this.oauthFetch(`${authority}/.well-known/openid-configuration`, { headers: { accept: "application/json", "user-agent": "Alza/2026.17.0 (Android)", "accept-language": this.acceptLanguage, "x-correlation-id": randomUUID(), "Balancer-Guid": this.visitorId } });
     if (!response.ok) {
       // Best-effort, matching scripts/alza-auth-login.mjs: the only values taken from
       // discovery are the authorize and token endpoints, and both callers already carry
@@ -572,7 +578,7 @@ export class MobileApi {
     const headers = new Headers(input);
     headers.set("accept", headers.get("accept") ?? "application/json");
     headers.set("content-type", headers.get("content-type") ?? "application/json");
-    headers.set("user-agent", headers.get("user-agent") ?? "Alza/2026.15.0 (Android)");
+    headers.set("user-agent", headers.get("user-agent") ?? "Alza/2026.17.0 (Android)");
     headers.set("accept-language", headers.get("accept-language") ?? this.acceptLanguage);
     headers.set("Balancer-Guid", this.visitorId);
     headers.set("x-correlation-id", headers.get("x-correlation-id") ?? randomUUID());
