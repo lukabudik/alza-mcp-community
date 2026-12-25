@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { Parser } from "htmlparser2";
 
 export interface JsonLdOffer {
   price?: number;
@@ -31,16 +31,33 @@ export interface JsonLdProduct {
   review?: JsonLdReview[];
 }
 
+function jsonLdScripts(html: string): string[] {
+  const scripts: string[] = [];
+  let current: string | undefined;
+  const parser = new Parser({
+    onopentag(name, attribs) {
+      if (name === "script" && attribs.type?.toLowerCase() === "application/ld+json") current = "";
+    },
+    ontext(text) {
+      if (current !== undefined) current += text;
+    },
+    onclosetag(name) {
+      if (name !== "script" || current === undefined) return;
+      if (current) scripts.push(current);
+      current = undefined;
+    },
+  });
+  parser.end(html);
+  return scripts;
+}
+
 /**
  * Extract every JSON-LD `<script>` block from an HTML page.
  * Tolerant: malformed blocks are skipped.
  */
 export function extractJsonLd(html: string): unknown[] {
-  const $ = cheerio.load(html);
   const out: unknown[] = [];
-  $('script[type="application/ld+json"]').each((_, el) => {
-    const raw = $(el).contents().text();
-    if (!raw) return;
+  for (const raw of jsonLdScripts(html)) {
     try {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) out.push(...parsed);
@@ -60,7 +77,7 @@ export function extractJsonLd(html: string): unknown[] {
         }
       }
     }
-  });
+  }
   return out;
 }
 
