@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 - Playwright moves from `~1.59.1` to `~1.66.1`. 1.59 cannot install `chromium-headless-shell` on Ubuntu 26.04 (#130); 1.66.1 can. The range still allows patch updates only (#118).
+- JSON-LD is read with `htmlparser2` instead of `cheerio`, which is now a dev dependency (tests only). cheerio 1.2.0, the latest release, depends on versions of `css-select`, `css-what`, `domutils` and `parse5` with open advisories, so every install reported them. `hono`, `@hono/node-server` and `cross-spawn` are updated in the lockfile.
 
 ## [0.6.1] — 2026-11-23
 
