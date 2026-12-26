@@ -111,8 +111,11 @@ export class MobileApi {
   private refreshing?: Promise<boolean>;
   /** Refresh token whose last refresh failed — no proactive retries with it. */
   private failedRefreshToken?: string;
-  /** Token store the current tokens came from; refreshed tokens are written back here. */
+  /** Token store this session may persist to: loaded from it, or the configured
+   * path for a fresh sign-in when loading is allowed. */
   private tokenFile?: string;
+  /** True when the constructor loaded an existing session from the token store. */
+  private storedSessionLoaded = false;
   private persistQueue: Promise<void> = Promise.resolve();
   private pendingOAuth?: OAuthStart;
   private pendingCodeVerifier?: string;
@@ -151,7 +154,8 @@ export class MobileApi {
       this.accessTokenExpiresAt = jwtExpiryMs(stored.access_token) ?? storedExpiryMs(stored);
     }
     if (stored?.refresh_token) this.refreshToken = stored.refresh_token;
-    if (loaded && (stored?.access_token || stored?.refresh_token)) this.tokenFile = loaded.file;
+    if (opts.loadTokenFile !== false) this.tokenFile = loaded?.file ?? MobileApi.tokenStorePath();
+    if (loaded && (stored?.access_token || stored?.refresh_token)) this.storedSessionLoaded = true;
   }
 
   /** Read an OAuth token stored by `scripts/alza-auth-login*` (ALZA_TOKEN_FILE, default ~/.alza-mcp/tokens.json).
@@ -173,15 +177,16 @@ export class MobileApi {
 
   /** Write refreshed tokens back to the token store, so a restart does not begin
    * with an expired access token (or a spent refresh token, if the IdP rotates it).
-   * Uses the store the tokens were loaded from, falling back to the configured
-   * store path (`ALZA_TOKEN_FILE`, default `~/.alza-mcp/tokens.json`) — a fresh
-   * `auth_exchange` that never loaded from disk must ALSO persist, otherwise the
-   * token lives only in process memory and dies on every restart.
+   * Only writes to `tokenFile`: a store loaded at startup, the configured path
+   * for a fresh sign-in, or a store explicitly opted into via ALZA_PERSIST_SIGNIN=1.
+   * Never falls back to the configured path when the session did not load one
+   * (HTTP mode with loadTokenFile: false) or after an in-process sign-in replaced
+   * a loaded store.
    * Atomic: a temp file created 0600 in the same directory is renamed over the
    * store. Other fields in the store (scope, token_type, …) are kept. Failures
    * are logged, never thrown — the in-memory session still works. */
   private persistTokens(expiresIn: number | undefined): Promise<void> {
-    const file = this.tokenFile ?? MobileApi.tokenStorePath();
+    const file = this.tokenFile;
     if (!file || !this.accessToken) return Promise.resolve();
     const update: StoredTokens = {
       access_token: this.accessToken,
@@ -333,11 +338,13 @@ export class MobileApi {
     this.accessToken = json.access_token;
     this.refreshToken = json.refresh_token;
     this.accessTokenExpiresAt = expiryFrom(json.access_token, json.expires_in);
+    // A fresh sign-in with no loaded session persists to the configured store.
     // A new in-process sign-in (possibly another account) is not written over the
     // token store this process loaded; only that store's own session is persisted.
     // ALZA_PERSIST_SIGNIN=1 opts in: the operator signs in through this process (e.g.
     // a long-lived remote deployment) and the store is where that session belongs.
-    this.tokenFile = process.env.ALZA_PERSIST_SIGNIN === "1" ? MobileApi.tokenStorePath() : undefined;
+    if (process.env.ALZA_PERSIST_SIGNIN === "1") this.tokenFile = MobileApi.tokenStorePath();
+    else if (this.storedSessionLoaded) this.tokenFile = undefined;
     this.pendingOAuth = undefined;
     this.pendingCodeVerifier = undefined;
     await this.persistTokens(json.expires_in);
