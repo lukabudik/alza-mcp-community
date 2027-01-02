@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- Refreshed or in-process OAuth tokens no longer overwrite `ALZA_TOKEN_FILE` when the session did not load it (HTTP mode with `loadTokenFile: false`) or when an in-process sign-in replaced a loaded session. A fresh sign-in with no readable token store still persists; `ALZA_PERSIST_SIGNIN=1` still opts in to replacing a loaded store (#136).
 - `search_products` on alza.hu returned no prices, so `min_price`/`max_price` excluded every product. `parsePrice` only accepted `,-`, `€` and `Kč` as the currency marker; it now also accepts `Ft` ("349 990 Ft").
 
 ### Changed
