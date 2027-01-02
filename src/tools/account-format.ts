@@ -266,10 +266,47 @@ export function formatPaymentMethods(env: unknown): string {
   return lines.join("\n");
 }
 
-/** `order_document`: metadata only; a binary body (base64 PDF) stays in structuredContent. */
+/** Alza sends UTC timestamps; the invoice dates are Czech calendar days. */
+function pragueDay(v: unknown): string | undefined {
+  const s = str(v);
+  const t = s === undefined ? NaN : Date.parse(s);
+  return Number.isNaN(t) ? undefined : new Date(t).toLocaleDateString("sv-SE", { timeZone: "Europe/Prague" });
+}
+
+/** `invoice_list`: one line per tax document, with the id `invoice_download` takes. */
+export function formatInvoiceList(env: unknown): string {
+  const top = asRecord(env) ?? {};
+  const paging = asRecord(top.paging) ?? {};
+  const items = Array.isArray(top.value) ? top.value : [];
+  const total = num(paging.size);
+  const lines: string[] = [`# Alza invoices (${items.length}${total !== undefined ? ` of ${total}` : ""})`, ""];
+  for (const entry of items) {
+    const d = asRecord(entry);
+    if (!d) continue;
+    const order = str(asRecord(d.onDetailClick)?.name);
+    const created = pragueDay(d.createdDate);
+    const due = pragueDay(d.dueDate);
+    const parts = [
+      order && `order ${order}`,
+      created && `issued ${created}`,
+      due && `due ${due}`,
+      str(d.variableSymbol) && `VS ${d.variableSymbol}`,
+      str(d.priceWithVat) && `${d.priceWithVat} incl. VAT`,
+      str(d.priceToPay) && `to pay ${d.priceToPay}`,
+    ].filter(Boolean);
+    lines.push(`- [${str(d.document_id) ?? "no download"}] ${str(d.document_name) ?? "document"}${parts.length ? ` — ${parts.join(" · ")}` : ""}`);
+  }
+  if (items.length === 0) lines.push("No documents match the filters.");
+  if (asRecord(paging.next)) lines.push("", "More documents follow: raise `offset` by `limit` for the next page.");
+  lines.push("", "Ids in [brackets] are the `document_id` values `invoice_download` takes.", FOOTER);
+  return lines.join("\n");
+}
+
+/** `order_document` and `invoice_download`: metadata only; a binary body (base64 PDF) stays in structuredContent. */
 export function formatOrderDocument(env: unknown): string {
   const top = asRecord(env) ?? {};
   const lines: string[] = [`# Order document${str(top.name) ? `: ${top.name}` : ""}`];
+  if (str(top.fileName)) lines.push(`file name: ${top.fileName}`);
   if (str(top.contentType)) lines.push(`content type: ${top.contentType}`);
   const bytes = num(top.byteLength);
   if (bytes !== undefined) lines.push(`size: ${bytes} bytes`);

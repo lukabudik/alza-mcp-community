@@ -51,6 +51,7 @@ const CANONICAL_ORDER = [
   "profile", "contacts", "register", "address_upsert", "address_delete", "address_search",
   "payment_methods", "after_order_payments", "pay_after_order", "web_pay_after_order", "order",
   "order_search", "order_archive", "product_by_ean", "gdpr_info", "claim_detail", "order_document",
+  "invoice_list", "invoice_download",
   "change_password", "two_factor_set", "phone_change", "email_change", "delete_account",
   "review_submit", "complaint_claims", "subscription_overview", "subscription_activate",
   "subscription_update_installment", "upload_attachment", "web_place_order", "cancel_order",
@@ -142,19 +143,19 @@ async function run(): Promise<void> {
 
   scenarios.push(await scenario("registration-surface", false, async (c) => {
     const tools = session.tools;
-    check(c, "tool count is 66 (63 domain tools + list_toolsets + set_toolset + report_issue)", tools.length === 66, String(tools.length));
+    check(c, "tool count is 68 (65 domain tools + list_toolsets + set_toolset + report_issue)", tools.length === 68, String(tools.length));
     check(c, "registration order is deterministic", JSON.stringify(tools.map((t) => t.name)) === JSON.stringify(CANONICAL_ORDER), JSON.stringify(tools.map((t) => t.name)));
     const missing = tools.filter((t) => !t.title || !t.description || t.description.length < 40);
     check(c, "every tool has a ≥40-char description and a title", missing.length === 0, missing.map((t) => t.name).join(","));
     const noOut = tools.filter((t) => !t.outputSchema || (t.outputSchema as Record<string, unknown>).type !== "object");
     check(c, "every tool publishes an object outputSchema", noOut.length === 0, noOut.map((t) => t.name).join(","));
-    check(c, "outputSchema map covers all 63 domain-tool names", Object.keys(OUTPUT_SCHEMAS).length === 63, String(Object.keys(OUTPUT_SCHEMAS).length));
+    check(c, "outputSchema map covers all 65 domain-tool names", Object.keys(OUTPUT_SCHEMAS).length === 65, String(Object.keys(OUTPUT_SCHEMAS).length));
     const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name);
     const destructive = tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name);
     const mutating = tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name);
-    check(c, "readOnlyHint true on exactly 39", readOnly.length === 39, String(readOnly.length));
-    check(c, "destructiveHint true on exactly 10", destructive.length === 10, String(destructive.length));
-    check(c, "readOnlyHint false (mutating) on exactly 27", mutating.length === 27, String(mutating.length));
+    check(c, "readOnlyHint true on exactly 40", readOnly.length === 40, String(readOnly.length));
+    check(c, "destructiveHint true on exactly 17", destructive.length === 17, String(destructive.length));
+    check(c, "readOnlyHint false (mutating) on exactly 28", mutating.length === 28, String(mutating.length));
   }));
 
   scenarios.push(await scenario("catalog-read", true, async (c) => {

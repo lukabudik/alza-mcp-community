@@ -29,9 +29,9 @@ async function clientAndServer() {
 }
 
 describe("per-tool outputSchema (N-1)", () => {
-  it("covers all 63 tools in the shared map", () => {
+  it("covers all 65 tools in the shared map", () => {
     const names = Object.keys(OUTPUT_SCHEMAS);
-    expect(names).toHaveLength(63);
+    expect(names).toHaveLength(65);
     for (const n of names) expect(OUTPUT_SCHEMAS[n]).toBeTruthy();
   });
 
@@ -39,7 +39,7 @@ describe("per-tool outputSchema (N-1)", () => {
     const { client, built } = await clientAndServer();
     try {
       const res = await client.listTools();
-      expect(res.tools).toHaveLength(66); // 63 domain tools + list_toolsets + set_toolset + report_issue
+      expect(res.tools).toHaveLength(68); // 65 domain tools + list_toolsets + set_toolset + report_issue
       for (const t of res.tools) {
         const os = t.outputSchema as Record<string, unknown> | undefined;
         expect(os, `missing outputSchema on ${t.name}`).toBeTruthy();

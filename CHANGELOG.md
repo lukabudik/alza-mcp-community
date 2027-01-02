@@ -6,8 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- `invoice_list` and `invoice_download` (toolset `orders_and_payments`): list the account's invoices and credit notes by type and period, and download one as ISDOC, the Czech e-invoice format that accounting systems import, or as PDF. They use the routes of the web "Doklady" page (coverage rows OR13–OR15, `docs/live-evidence/invoices-isdoc-2027-01-02.md`). Alza generates the ISDOC file on request, so `invoice_download` waits up to 30 s for it. Tool count 63 → 65.
+- `order_document` returns `fileName` when Alza sends a `Content-Disposition` header.
+
 ### Fixed
 - `search_products` on alza.hu returned no prices, so `min_price`/`max_price` excluded every product. `parsePrice` only accepted `,-`, `€` and `Kč` as the currency marker; it now also accepts `Ft` ("349 990 Ft").
+- `npm run eval` expected outdated annotation counts (39 read-only, 27 mutating, 10 destructive tools); it now matches the registered tools.
 
 ### Changed
 - Playwright moves from `~1.59.1` to `~1.66.1`. 1.59 cannot install `chromium-headless-shell` on Ubuntu 26.04 (#130); 1.66.1 can. The range still allows patch updates only (#118).

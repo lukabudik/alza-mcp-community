@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z, ZodError } from "zod";
-import { UserError, assertNotRejected } from "../infra/errors.js";
+import { AlzaError, UserError, assertNotRejected } from "../infra/errors.js";
 import type { MobileApi, OAuthStart } from "../infra/mobile-api.js";
 import { APP_ACTION_ROUTE_POLICIES, type AppActionFilePart, type AppActionRoutePolicy, type AppActionValue, type ServerAppAction } from "../infra/app-action.js";
 import { WATCHDOG_ID_RE, parseWatchdogDialog, parseWatchdogList, type WatchdogEntry } from "./watchdog.js";
@@ -25,6 +25,26 @@ export const MUTATION_ACTIONS = [
   // native price/stock watchdog (B9/B9b, live-verified 2026-10-06): typed tools
   "watchdog_set", "watchdog_delete",
 ] as const;
+
+/** Filters of the web "Doklady" page and their API codes (all live-verified 2027-01-02). */
+export const INVOICE_TYPES = { all: 0, invoice: 1, credit_note: 2, unpaid: 3, overdue: 4 } as const;
+export const INVOICE_PERIODS = { all: 0, current_quarter: 1, previous_quarter: 2, current_year: 3, previous_year: 4 } as const;
+export const INVOICE_FORMATS = ["pdf", "isdoc"] as const;
+export type InvoiceFormat = (typeof INVOICE_FORMATS)[number];
+
+const asObject = (v: unknown): Record<string, unknown> => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+/** The `documentIds` value of an invoice's download link, its only id in the list response. */
+function invoiceDocumentId(downloadAction: unknown): string | null {
+  const href = asObject(downloadAction).href;
+  if (typeof href !== "string") return null;
+  try {
+    const id = new URL(href).searchParams.get("documentIds");
+    return id && /^\d{1,16}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
 
 /** How long a `prepare_mutation` / `checkout_preview` token stays valid. */
 export const MUTATION_TOKEN_TTL_MS = 5 * 60 * 1000;
@@ -666,6 +686,65 @@ export class MobileAccount {
     const out = await this.api.downloadDocument(href);
     const name = typeof document.name === "string" ? document.name : null;
     return { name, ...out };
+  }
+
+  /** OR13 (2027-01-02): tax documents (invoices, credit notes) of the account.
+   * Each entry gets `document_id` and `document_name`, lifted from its download link. */
+  async invoiceList(opts: { user_id?: string; type?: keyof typeof INVOICE_TYPES; period?: keyof typeof INVOICE_PERIODS; limit?: number; offset?: number } = {}): Promise<unknown> {
+    const uid = this.userIdFor(opts.user_id ?? this.api.userId);
+    const filterType = INVOICE_TYPES[opts.type ?? "all"];
+    const period = INVOICE_PERIODS[opts.period ?? "all"];
+    if (filterType === undefined) throw new UserError(`type must be one of ${Object.keys(INVOICE_TYPES).join(", ")}`);
+    if (period === undefined) throw new UserError(`period must be one of ${Object.keys(INVOICE_PERIODS).join(", ")}`);
+    const limit = opts.limit ?? 10;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new UserError("limit must be an integer between 1 and 100");
+    const offset = opts.offset ?? 0;
+    if (!Number.isInteger(offset) || offset < 0) throw new UserError("offset must be a non-negative integer");
+    const res = await this.api.invoices(uid, { filterType, period, limit, offset });
+    assertNotRejected(res);
+    const env = asObject(res);
+    if (!Array.isArray(env.value)) return res;
+    const value = env.value.map((entry: unknown) => {
+      const item = asObject(entry);
+      const name = asObject(item.downloadAction).name;
+      return { ...item, document_id: invoiceDocumentId(item.downloadAction), document_name: typeof name === "string" ? name : null };
+    });
+    return { ...env, value };
+  }
+
+  /** OR14/OR15 (2027-01-02): one tax document as PDF or ISDOC. The formats come
+   * from Alza's own download options: the PDF is a direct link (same download as
+   * `order_document`), the ISDOC file is generated on request. */
+  async invoiceDownload(opts: { user_id?: string; document_id: string; format: InvoiceFormat }): Promise<unknown> {
+    const uid = this.userIdFor(opts.user_id ?? this.api.userId);
+    const { document_id, format } = opts;
+    if (!/^\d{1,16}$/.test(String(document_id ?? ""))) throw new UserError("document_id must be the numeric document_id from invoice_list");
+    if (!INVOICE_FORMATS.includes(format)) throw new UserError(`format must be one of ${INVOICE_FORMATS.join(", ")}`);
+
+    const res = await this.api.invoiceDownloadOptions(uid, document_id);
+    assertNotRejected(res);
+    const listed = asObject(res).downloadOptions;
+    const actions = (Array.isArray(listed) ? listed : []).map((o: unknown) => asObject(asObject(o).onActionClick));
+    const action = actions.find((a) => typeof a.name === "string" && a.name.toLowerCase() === format);
+    if (!action) {
+      const available = actions.map((a) => a.name).filter((n) => typeof n === "string");
+      throw new UserError(`Alza does not offer document ${document_id} as ${format.toUpperCase()} (available: ${available.join(", ") || "none"})`);
+    }
+
+    if (format === "pdf") {
+      if (typeof action.href !== "string") throw new UserError(`Alza returned no PDF link for document ${document_id}`);
+      const out = await this.api.downloadDocument(action.href);
+      if (!out.base64 || !Buffer.from(out.base64, "base64").subarray(0, 5).equals(Buffer.from("%PDF-"))) {
+        throw new AlzaError(`Alza did not return a PDF for document ${document_id} (content type ${out.contentType ?? "unknown"})`);
+      }
+      return { document_id, format, ...out };
+    }
+
+    const file = await this.api.downloadInvoiceFile(await this.api.requestInvoiceFile(uid, document_id));
+    if (!file.buf.subarray(0, 2_000).includes("http://isdoc.cz/namespace/")) {
+      throw new AlzaError(`Alza did not return an ISDOC file for document ${document_id} (content type ${file.contentType ?? "unknown"})`);
+    }
+    return { document_id, format, href: file.href, fileName: file.fileName, contentType: file.contentType, byteLength: file.buf.length, text: null, base64: file.buf.toString("base64") };
   }
 
   /** Payments family. */

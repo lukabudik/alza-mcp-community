@@ -171,6 +171,8 @@ export const ORDER_DOCUMENT = z
     name: z.string().nullable().optional(),
     /** The validated server-provided href that was fetched. */
     href: z.string(),
+    /** File name from the Content-Disposition header, when Alza sends one. */
+    fileName: z.string().nullable().optional(),
     contentType: z.string().nullable(),
     byteLength: z.number().int(),
     /** UTF-8 body when the content is text-like (JSON/XML/text). */
@@ -180,6 +182,33 @@ export const ORDER_DOCUMENT = z
   })
   .passthrough()
   .describe("Downloaded order document: metadata plus text or base64 content (max 8 MiB).");
+
+/** `invoice_list` result (OR13, 2027-01-02): tax documents + `paging`. */
+export const INVOICE_LIST = z
+  .object({
+    self: z.unknown().optional(),
+    paging: z.unknown().optional(),
+    value: z
+      .array(
+        z
+          .object({
+            /** Id `invoice_download` takes (not the invoice number). */
+            document_id: z.string().nullable(),
+            /** Document type and number as Alza shows them, e.g. "Faktura 4000000001". */
+            document_name: z.string().nullable(),
+          })
+          .passthrough(),
+      )
+      .optional(),
+  })
+  .passthrough()
+  .describe("Tax documents: `value[]` (document_id, document_name, dates, variable symbol, prices) with `paging` (`paging.size` is the total).");
+
+/** `invoice_download` result (OR14/OR15, 2027-01-02): same shape as `order_document`. */
+export const INVOICE_DOWNLOAD = ORDER_DOCUMENT.extend({
+  document_id: z.string(),
+  format: z.enum(["pdf", "isdoc"]),
+}).describe("Downloaded invoice: metadata plus the file as base64 (max 8 MiB).");
 
 /** Account credential/identity mutation results (A14–A18, 2026-09-22). These tools
  * return the Alza upstream envelope on success, or a small confirmation object when
@@ -637,6 +666,8 @@ export const OUTPUT_SCHEMAS: Record<string, z.ZodObject> = {
   gdpr_info: GDPR_INFO,
   claim_detail: ENVELOPE,
   order_document: ORDER_DOCUMENT,
+  invoice_list: INVOICE_LIST,
+  invoice_download: INVOICE_DOWNLOAD,
   // account credential/identity mutations (2026-09-22, task-6)
   change_password: ACCOUNT_MUTATION,
   two_factor_set: ACCOUNT_MUTATION,
