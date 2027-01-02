@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Page } from "playwright";
 import { AppActionExecutor, type ExecuteAppActionOptions, type FetchLike, type ServerAppAction } from "./app-action.js";
-import { AlzaError, AuthenticationError, ConfigurationError, OutcomeUnknownError, UserError } from "./errors.js";
+import { AlzaError, AuthenticationError, ConfigurationError, OutcomeUnknownError, UpstreamError, UserError } from "./errors.js";
 import { TransportUnavailableError } from "./impersonate-transport.js";
 import { cultureOf, findLocale, type Locale } from "./locale.js";
 import { log } from "./logger.js";
@@ -79,6 +79,29 @@ interface OidcDiscovery {
   jwks_uri?: string;
   grant_types_supported?: string[];
   code_challenge_methods_supported?: string[];
+}
+
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
+
+function assertDocumentSize(buf: Buffer): void {
+  if (buf.length > MAX_DOCUMENT_BYTES) throw new Error(`document exceeds the ${MAX_DOCUMENT_BYTES} byte download limit (got ${buf.length})`);
+}
+
+/** File name from a Content-Disposition header (`filename*` wins), safe to use as a bare name. */
+function dispositionFileName(header: string | null): string | null {
+  if (!header) return null;
+  let name: string | undefined;
+  const extended = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)?.[1];
+  if (extended) {
+    try { name = decodeURIComponent(extended.trim()); } catch { /* malformed escape: use the plain parameter */ }
+  }
+  if (name === undefined) {
+    const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(header);
+    name = (plain?.[1] ?? plain?.[2])?.trim();
+  }
+  const safe = name?.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 200);
+  return safe && !/^\.+$/.test(safe) ? safe : null;
 }
 
 const DEFAULT_API_LOCALE = { countryCode: "CZ", acceptLanguage: "cs-CZ,cs;q=0.9,en;q=0.8" };
@@ -1083,14 +1106,33 @@ export class MobileApi {
    * `pdf.alza.cz`, e.g. `https://pdf.alza.cz/Apps/pdfdoc.asp?d={orderId}P&x={hash}`
    * — live-verified 2026-09-22: 200, `%PDF-1.7`, 332,276 bytes).
    * Max 8 MiB; text-like bodies come back as UTF-8 text, binary as base64. */
-  async downloadDocument(href: string): Promise<{ href: string; contentType: string | null; byteLength: number; text: string | null; base64: string | null }> {
+  async downloadDocument(href: string): Promise<{ href: string; fileName: string | null; contentType: string | null; byteLength: number; text: string | null; base64: string | null }> {
+    const { url, status, contentType, fileName, buf } = await this.fetchDocument(href);
+    if (status < 200 || status >= 300) {
+      const snippet = buf.toString("utf8").replace(/\s+/g, " ").slice(0, 200);
+      throw new Error(`document download failed with HTTP ${status}${snippet ? `: ${snippet}` : ""}`);
+    }
+    assertDocumentSize(buf);
+    const ct = (contentType ?? "").toLowerCase();
+    const looksBinary =
+      (buf.length >= 2 && buf[0] === 0x25 && buf[1] === 0x50) || // %P… — PDF
+      (buf.length >= 2 && buf[0] === 0x89) || // PNG signature
+      (buf.length >= 2 && buf[0] === 0x50 && buf[1] === 0x4b) || // PK… — zip/office
+      (buf.length >= 4 && buf[0] === 0x47 && buf[1] === 0x49); // GI… — GIF
+    const isTextLike = ct.includes("json") || ct.includes("xml") || ct.includes("text") || (!ct && !looksBinary);
+    const meta = { href: url, fileName, contentType, byteLength: buf.length };
+    if (isTextLike) return { ...meta, text: buf.toString("utf8"), base64: null };
+    return { ...meta, text: null, base64: buf.toString("base64") };
+  }
+
+  /** One origin-validated GET of a document href; the caller interprets the status. */
+  private async fetchDocument(href: string): Promise<{ url: string; status: number; contentType: string | null; fileName: string | null; buf: Buffer }> {
     let u: URL;
     try { u = new URL(href); } catch { throw new Error("document href must be an absolute URL"); }
     if (u.protocol !== "https:") throw new Error("document href must use HTTPS");
     if (!MobileApi.DOCUMENT_HOSTS.has(u.hostname)) {
       throw new Error(`document host is not an allowed Alza origin: ${u.hostname} (allowed: ${[...MobileApi.DOCUMENT_HOSTS].join(", ")})`);
     }
-    const MAX_BYTES = 8 * 1024 * 1024;
     await this.ensureFreshAccessToken();
     const headers: Record<string, string> = {
       accept: "application/pdf, application/json, application/xml, text/plain, application/octet-stream",
@@ -1102,6 +1144,7 @@ export class MobileApi {
 
     let status: number;
     let contentType: string | null;
+    let disposition: string | null;
     let buf: Buffer;
     if (this.httpFetch) {
       const r = await this.httpFetch(u.toString(), { method: "GET", headers, redirect: "manual" });
@@ -1111,6 +1154,7 @@ export class MobileApi {
         const location = r.header?.("location") ?? null;
         throw new Error(`document download redirected to a non-allowlisted location: ${location ?? "(unknown)"}`);
       }
+      disposition = r.header?.("content-disposition") ?? null;
       if (r.arrayBuffer) {
         contentType = r.header?.("content-type") ?? null;
         buf = Buffer.from(await r.arrayBuffer());
@@ -1123,26 +1167,68 @@ export class MobileApi {
       const r = await fetch(u.toString(), { method: "GET", headers, redirect: "manual" });
       status = r.status;
       contentType = r.headers.get("content-type") ?? null;
+      disposition = r.headers.get("content-disposition") ?? null;
       buf = Buffer.from(await r.arrayBuffer());
       if (status >= 300 && status < 400) {
         const location = r.headers.get("location");
         throw new Error(`document download redirected to a non-allowlisted location: ${location ?? "(unknown)"}`);
       }
     }
-    if (status < 200 || status >= 300) {
-      const snippet = buf.toString("utf8").replace(/\s+/g, " ").slice(0, 200);
-      throw new Error(`document download failed with HTTP ${status}${snippet ? `: ${snippet}` : ""}`);
+    return { url: u.toString(), status, contentType, fileName: dispositionFileName(disposition), buf };
+  }
+
+  /** OR13 (2027-01-02): the account's tax documents, the web "Doklady" page
+   * (`my-account/documents.htm`). `filterTypes` and `periods` are the numeric
+   * codes of that page's filters; `productFilterType=0` is fixed. */
+  async invoices(userId: string, query: { filterType: number; period: number; limit: number; offset: number }): Promise<unknown> {
+    const q = new URLSearchParams({
+      filterTypes: String(query.filterType),
+      periods: String(query.period),
+      country: this.country,
+      productFilterType: "0",
+      limit: String(query.limit),
+      offset: String(query.offset),
+    });
+    return this.request(`https://webapi.alza.cz/api/users/${encodeURIComponent(userId)}/v1/invoices/result?${q.toString()}`);
+  }
+
+  /** OR14 (2027-01-02): formats one document can be downloaded in (PDF: a direct
+   * `pdf.alza.cz` link; ISDOC: the form behind `requestInvoiceFile`). */
+  async invoiceDownloadOptions(userId: string, documentId: string): Promise<unknown> {
+    const q = new URLSearchParams({ country: this.country, documentIds: documentId });
+    return this.request(`https://webapi.alza.cz/api/users/${encodeURIComponent(userId)}/v1/invoices/download/options?${q.toString()}`);
+  }
+
+  /** OR15 (2027-01-02): ask Alza to generate the ISDOC file. Answers 202 with a
+   * `requestId`, which is also the id of the attachment to download. */
+  async requestInvoiceFile(userId: string, documentId: string): Promise<string> {
+    const res = await this.request<{ requestId?: unknown } | null>(
+      `https://webapi.alza.cz/api/users/${encodeURIComponent(userId)}/v1/invoices/download/requests?country=${this.country}`,
+      { method: "POST", body: JSON.stringify({ documentIds: [documentId] }) },
+    );
+    const requestId = res?.requestId;
+    if (typeof requestId !== "string" || !GUID_RE.test(requestId)) throw new AlzaError("Alza accepted the invoice file request but returned no usable requestId");
+    return requestId;
+  }
+
+  /** OR15: download the generated file. The web client is probably told over SignalR when
+   * it is ready; here the attachment is polled instead. Until then it answers 404
+   * (live-verified 2027-01-02: one 404, ready on the next poll a second later). */
+  async downloadInvoiceFile(requestId: string, opts: { timeoutMs?: number; intervalMs?: number } = {}): Promise<{ href: string; fileName: string | null; contentType: string | null; buf: Buffer }> {
+    const { timeoutMs = 30_000, intervalMs = 1_000 } = opts;
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const { url, status, contentType, fileName, buf } = await this.fetchDocument(`https://webapi.alza.cz/api/invoices/v1/attachment/${requestId}`);
+      if (status !== 404) {
+        if (status !== 200) throw new UpstreamError(status, "invoice file download failed");
+        assertDocumentSize(buf);
+        return { href: url, fileName, contentType, buf };
+      }
+      if (Date.now() + intervalMs >= deadline) {
+        throw new AlzaError(`Alza has not finished generating the invoice file after ${Math.round(timeoutMs / 1000)} s (the file still answers HTTP 404). Try again in a moment.`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
     }
-    if (buf.length > MAX_BYTES) throw new Error(`document exceeds the ${MAX_BYTES} byte download limit (got ${buf.length})`);
-    const ct = (contentType ?? "").toLowerCase();
-    const looksBinary =
-      (buf.length >= 2 && buf[0] === 0x25 && buf[1] === 0x50) || // %P… — PDF
-      (buf.length >= 2 && buf[0] === 0x89) || // PNG signature
-      (buf.length >= 2 && buf[0] === 0x50 && buf[1] === 0x4b) || // PK… — zip/office
-      (buf.length >= 4 && buf[0] === 0x47 && buf[1] === 0x49); // GI… — GIF
-    const isTextLike = ct.includes("json") || ct.includes("xml") || ct.includes("text") || (!ct && !looksBinary);
-    if (isTextLike) return { href: u.toString(), contentType, byteLength: buf.length, text: buf.toString("utf8"), base64: null };
-    return { href: u.toString(), contentType, byteLength: buf.length, text: null, base64: buf.toString("base64") };
   }
 
   /** WCF GetZipCodes twin (D5 twin, live-verified 2026-09-09): the body field is

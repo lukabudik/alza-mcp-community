@@ -64,9 +64,9 @@ const DESTRUCTIVE = new Set([
 const NO_OPEN_WORLD = new Set(["prepare_mutation", "list_toolsets", "set_toolset", "report_issue"]);
 
 describe("tool annotation contract", () => {
-  it("serves exactly 66 tools with bare, snake_case names (63 domain tools + list_toolsets + set_toolset + report_issue, all toolsets enabled)", async () => {
+  it("serves exactly 68 tools with bare, snake_case names (65 domain tools + list_toolsets + set_toolset + report_issue, all toolsets enabled)", async () => {
     const tools = await listTools();
-    expect(tools).toHaveLength(66);
+    expect(tools).toHaveLength(68);
     for (const t of tools) {
       expect(t.name).toMatch(/^[a-z][a-z0-9_]*$/);
     }

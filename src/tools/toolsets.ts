@@ -65,11 +65,11 @@ export const TOOLSET_DEFS: ToolsetDef[] = [
   {
     id: "orders_and_payments",
     title: "Orders & payments",
-    description: "Reading past orders, payment methods, after-order payment execution, warranty claims, and invoice documents. Enable for post-purchase / order-history tasks.",
+    description: "Reading past orders, payment methods, after-order payment execution, warranty claims, and invoices (list, PDF and ISDOC download). Enable for post-purchase / order-history tasks.",
     defaultEnabled: false,
     tools: [
       "payment_methods", "after_order_payments", "pay_after_order", "web_pay_after_order",
-      "order", "order_search", "order_archive", "order_document", "claim_detail",
+      "order", "order_search", "order_archive", "order_document", "invoice_list", "invoice_download", "claim_detail",
     ],
   },
   {

@@ -91,7 +91,7 @@ That's the agent calling four MCP tools across two parallel searches and synthes
 
 ## What it does
 
-With 63 domain tools (66 including `list_toolsets`, `set_toolset` and `report_issue`), listing every tool on every `tools/list` call would front-load an agent's context with dozens of tools it may never touch in a given conversation. So they're grouped into **toolsets**, and only two are enabled by default, exposing 15 domain tools plus the two toolset controls and `report_issue`:
+With 65 domain tools (68 including `list_toolsets`, `set_toolset` and `report_issue`), listing every tool on every `tools/list` call would front-load an agent's context with dozens of tools it may never touch in a given conversation. So they're grouped into **toolsets**, and only two are enabled by default, exposing 15 domain tools plus the two toolset controls and `report_issue`:
 
 | Toolset | Enabled by default? | Covers |
 |---|---|---|
@@ -182,6 +182,8 @@ User-management, payments, orders, and post-purchase tools:
 | **`order_search`** | Searches the account's orders by term (OR6; read-only) |
 | **`order_archive`** | Reads the account's archived orders (OR7; read-only; the "Skrýt zrušené" include/hide-cancelled toggle) |
 | **`order_document`** | Downloads an order invoice/document from its server-provided href (OR10; origin-validated to the Alza host family; the body is returned in `structuredContent` only) |
+| **`invoice_list`** | Lists the account's invoices and credit notes, filtered by type (unpaid, overdue, …) and quarter or year (OR13; read-only) |
+| **`invoice_download`** | Downloads one invoice from `invoice_list` as ISDOC (the Czech e-invoice XML for accounting systems) or PDF (OR14/OR15; read-only; the file is returned as base64 in `structuredContent` only) |
 | **`gdpr_info`** | Reads the GDPR section + export dialog (A17; read-only — where the data export will be sent) |
 | **`claim_detail`** | Reads one warranty claim's detail from its `detailAction` link (K2; read-only; pinned to the warranty-claims routes) |
 | **`change_password`** | Changes the account password (A14; one-time token; logs the user out of every device) |

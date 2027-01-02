@@ -88,7 +88,7 @@ Annotations follow what the tool does: read tools carry `readOnlyHint: true`, ID
 
 ### Progressive disclosure
 
-The server has 63 domain tools plus three always-visible meta tools (`list_toolsets`, `set_toolset`, `report_issue`). Listing all of them on every `tools/list` would fill an agent's context, so `src/tools/toolsets.ts` groups them into ten toolsets. Only `catalog` and `auth` start enabled; the rest are turned on with `set_toolset`, which fires `notifications/tools/list_changed`. Startup fails if a tool is in no toolset or in two.
+The server has 65 domain tools plus three always-visible meta tools (`list_toolsets`, `set_toolset`, `report_issue`). Listing all of them on every `tools/list` would fill an agent's context, so `src/tools/toolsets.ts` groups them into ten toolsets. Only `catalog` and `auth` start enabled; the rest are turned on with `set_toolset`, which fires `notifications/tools/list_changed`. Startup fails if a tool is in no toolset or in two.
 
 ### Guarded mutations
 

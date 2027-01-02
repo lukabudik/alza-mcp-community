@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { OUTPUT_SCHEMAS } from "./output-schemas.js";
-import type { MobileAccount } from "../domain/mobile-account.js";
+import { INVOICE_FORMATS, INVOICE_PERIODS, INVOICE_TYPES, type MobileAccount } from "../domain/mobile-account.js";
 import { assertNotRejected } from "../infra/errors.js";
 import type { RegisterableTool, ToolDeps, ToolResult } from "./types.js";
-import { formatOrder, formatOrderDocument, formatPaymentMethods, formatProfile, jsonResult, withConciseText } from "./account-format.js";
+import { formatInvoiceList, formatOrder, formatOrderDocument, formatPaymentMethods, formatProfile, jsonResult, withConciseText } from "./account-format.js";
 
 function apiAccount(deps: ToolDeps): MobileAccount {
   if (!deps.mobileAccount) throw new Error("mobile API account tools are not configured");
@@ -51,7 +51,7 @@ export function createAdvancedTools(deps: ToolDeps): RegisterableTool[] {
           description:
             "Read the authenticated user's Alza profile: personal data, the delivery-address book with per-address HATEOAS actions (create/edit/delete/search), and account sections. " +
             "Use to inspect the account, to confirm the account binding (`user_id`, email), and to obtain the per-address `action` objects required by `address_upsert` and `address_delete` (present only when the account has saved addresses; `address_search` works without one). " +
-            "The numeric `user_id` is the input for the user-scoped reads (`order`, `order_archive`, `order_search`, `complaint_claims`, `subscription_overview`). " +
+            "The numeric `user_id` is the input for the user-scoped reads (`order`, `order_archive`, `order_search`, `invoice_list`, `invoice_download`, `complaint_claims`, `subscription_overview`). " +
             AUTH_PREREQ +
             " Read-only. Honest caveat: with a stale or missing token the API may still answer HTTP 200 with an anonymous shape (`user_id: -1`, null email) — treat `user_id` as the binding signal, and refresh the token via `auth_start`/`auth_exchange` if it is -1.",
           inputSchema: {},
@@ -698,6 +698,59 @@ export function createAdvancedTools(deps: ToolDeps): RegisterableTool[] {
     },
   };
 
+  const invoiceList: RegisterableTool = {
+    name: "invoice_list",
+    register(server, wrap) {
+      return server.registerTool(
+        "invoice_list",
+        {
+          title: "List the account's invoices and credit notes",
+          description:
+            "List the authenticated user's tax documents (rows of the web page Moje Alza → Doklady, OR13): invoices and credit notes with issue and due date, variable symbol, prices and the amount left to pay. " +
+            "Use to find invoices by type or period, or to get the `document_id` that `invoice_download` needs. To find the invoice of one known order, `order_search` is more direct. " +
+            "Alza filters by quarter or year only; for a month, pick the period and compare `createdDate`. " +
+            "Pass `user_id` — the numeric Alza user id from the `user_data`/`profile` read (`user_id` field). " +
+            AUTH_PREREQ + " Read-only.",
+          inputSchema: {
+            user_id: z.string().regex(/^\d{1,16}$/).describe("Numeric Alza user id (the `user_id` field of the `profile`/`user_data` response)."),
+            type: z.enum(Object.keys(INVOICE_TYPES) as [keyof typeof INVOICE_TYPES]).optional().describe("Document filter: `all` (default), `invoice`, `credit_note`, `unpaid` invoices, or unpaid invoices past their due date (`overdue`)."),
+            period: z.enum(Object.keys(INVOICE_PERIODS) as [keyof typeof INVOICE_PERIODS]).optional().describe("Calendar period filter. Default `all`."),
+            limit: z.number().int().min(1).max(100).optional().describe("Page size. Default 10, the size the web page uses."),
+            offset: z.number().int().min(0).optional().describe("Number of documents to skip. Default 0."),
+          },
+          annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
+          outputSchema: OUTPUT_SCHEMAS["invoice_list"],
+        },
+        async (args) => wrap("invoice_list", async () => withConciseText(await apiAccount(deps).invoiceList(args), formatInvoiceList)),
+      );
+    },
+  };
+  const invoiceDownload: RegisterableTool = {
+    name: "invoice_download",
+    register(server, wrap) {
+      return server.registerTool(
+        "invoice_download",
+        {
+          title: "Download an invoice as ISDOC or PDF",
+          description:
+            "Download one invoice or credit note from `invoice_list` as ISDOC (the Czech e-invoice XML that accounting systems import) or PDF (OR14/OR15). " +
+            "Use `isdoc` for accounting imports and `pdf` for a human-readable copy; if Alza does not offer the format for that document, the error lists the ones it does. " +
+            "Alza generates the ISDOC file on request, so that download can take several seconds. " +
+            "Returns the unchanged file as `base64` in structuredContent, with `fileName`, `contentType` and `byteLength` (max 8 MiB); the text reply carries only the metadata. " +
+            AUTH_PREREQ + " Read-only.",
+          inputSchema: {
+            user_id: z.string().regex(/^\d{1,16}$/).describe("Numeric Alza user id (the `user_id` field of the `profile`/`user_data` response)."),
+            document_id: z.string().regex(/^\d{1,16}$/).describe("The `document_id` of an `invoice_list` entry. This is not the invoice number printed on the document."),
+            format: z.enum(INVOICE_FORMATS).describe("File format: `isdoc` or `pdf`."),
+          },
+          annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
+          outputSchema: OUTPUT_SCHEMAS["invoice_download"],
+        },
+        async (args) => wrap("invoice_download", async () => withConciseText(await apiAccount(deps).invoiceDownload(args), formatOrderDocument)),
+      );
+    },
+  };
+
   // ---- Account credential/identity mutations (A14–A18, 2026-09-22) ----
   const changePassword: RegisterableTool = {
     name: "change_password",
@@ -816,5 +869,5 @@ export function createAdvancedTools(deps: ToolDeps): RegisterableTool[] {
     },
   };
 
-  return [profile, contacts, register, addressUpsert, addressDelete, addressSearch, paymentMethods, afterOrderPayments, payAfterOrder, webPayAfterOrder, order, orderSearch, orderArchive, productByEan, gdprInfo, claimDetail, orderDocument, changePassword, twoFactorSet, phoneChange, emailChange, deleteAccount, reviewSubmit, complaintClaims, subscriptionOverview, subscriptionActivate, subscriptionUpdateInstallment, uploadAttachment, webPlaceOrder, cancelOrder];
+  return [profile, contacts, register, addressUpsert, addressDelete, addressSearch, paymentMethods, afterOrderPayments, payAfterOrder, webPayAfterOrder, order, orderSearch, orderArchive, productByEan, gdprInfo, claimDetail, orderDocument, invoiceList, invoiceDownload, changePassword, twoFactorSet, phoneChange, emailChange, deleteAccount, reviewSubmit, complaintClaims, subscriptionOverview, subscriptionActivate, subscriptionUpdateInstallment, uploadAttachment, webPlaceOrder, cancelOrder];
 }
