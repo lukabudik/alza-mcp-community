@@ -11,8 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `order_document` returns `fileName` when Alza sends a `Content-Disposition` header.
 
 ### Fixed
-- `npm run eval` expected outdated annotation counts (39 read-only, 27 mutating, 10 destructive tools); it now matches the registered tools.
 - `search_products` on alza.hu returned no prices, so `min_price`/`max_price` excluded every product. `parsePrice` only accepted `,-`, `€` and `Kč` as the currency marker; it now also accepts `Ft` ("349 990 Ft").
+- `npm run eval` expected outdated annotation counts (39 read-only, 27 mutating, 10 destructive tools); it now matches the registered tools.
 
 ### Changed
 - Playwright moves from `~1.59.1` to `~1.66.1`. 1.59 cannot install `chromium-headless-shell` on Ubuntu 26.04 (#130); 1.66.1 can. The range still allows patch updates only (#118).
